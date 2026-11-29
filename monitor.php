@@ -146,6 +146,58 @@ function sendSlackMessage(string $message): void
     }
 }
 
+function loadState(string $path): array
+{
+    if (!is_file($path)) {
+        return ['updated_at' => null, 'statuses' => []];
+    }
+
+    $decoded = json_decode(
+        (string) file_get_contents($path),
+        true,
+        512,
+        JSON_THROW_ON_ERROR
+    );
+
+    if (!is_array($decoded)) {
+        throw new RuntimeException('The saved state file is invalid.');
+    }
+
+    if (array_key_exists('statuses', $decoded)) {
+        if (!is_array($decoded['statuses'])) {
+            throw new RuntimeException('The saved state file is invalid.');
+        }
+
+        $updatedAt = $decoded['updated_at'] ?? null;
+        if ($updatedAt !== null && !is_string($updatedAt)) {
+            throw new RuntimeException('The saved state file is invalid.');
+        }
+
+        return [
+            'updated_at' => $updatedAt,
+            'statuses'   => $decoded['statuses'],
+        ];
+    }
+
+    // Older state files are a flat country => status map, with no timestamp.
+    return ['updated_at' => null, 'statuses' => $decoded];
+}
+
+function stateIsFromToday(?string $updatedAt, DateTimeImmutable $now): bool
+{
+    if ($updatedAt === null || $updatedAt === '') {
+        return false;
+    }
+
+    try {
+        $updated = new DateTimeImmutable($updatedAt);
+    } catch (Exception) {
+        return false;
+    }
+
+    return $updated->setTimezone($now->getTimezone())->format('Y-m-d') === $now->format('Y-m-d');
+}
+
 function saveState(string $path, array $state): void
 {
     $temporaryFile = tempnam(__DIR__, '.vies-state-');
@@ -166,6 +218,12 @@ function saveState(string $path, array $state): void
     }
 }
 
+$now = new DateTimeImmutable('now', new DateTimeZone('Europe/Paris'));
+
+if ((int) $now->format('N') >= 6) {
+    exit(0);
+}
+
 $lock = fopen($lockFile, 'c');
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit(0); // Another run is already active.
@@ -173,20 +231,12 @@ if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
 
 try {
     $current = fetchStatuses();
+    $state = loadState($stateFile);
+    $previous = $state['statuses'];
 
-    $previous = [];
-    if (is_file($stateFile)) {
-        $decoded = json_decode(
-            (string) file_get_contents($stateFile),
-            true,
-            512,
-            JSON_THROW_ON_ERROR
-        );
-
-        if (!is_array($decoded)) {
-            throw new RuntimeException('The saved state file is invalid.');
-        }
-        $previous = $decoded;
+    // First run on Monday ignores Friday's snapshot and lists current outages.
+    if ((int) $now->format('N') === 1 && !stateIsFromToday($state['updated_at'], $now)) {
+        $previous = [];
     }
 
     $changes = [];
@@ -221,7 +271,10 @@ try {
     }
 
     // Keep prior entries if a country is temporarily absent from the response.
-    saveState($stateFile, array_merge($previous, $current));
+    saveState($stateFile, [
+        'updated_at' => $now->format(DateTimeInterface::ATOM),
+        'statuses'   => array_merge($previous, $current),
+    ]);
 } catch (Throwable $e) {
     fwrite(STDERR, date('c') . ' VIES monitor error: ' . $e->getMessage() . PHP_EOL);
     exit(1);
