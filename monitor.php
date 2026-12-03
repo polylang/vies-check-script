@@ -239,31 +239,21 @@ try {
         $previous = [];
     }
 
-    $changes = [];
-    $recovered = false;
-
+    $down = [];
     foreach ($current as $country => $status) {
-        $oldStatus = $previous[$country] ?? null;
-
-        if ($status === 'down' && $oldStatus !== 'down') {
-            $changes[] = "🔴 *{$country}* is DOWN";
-        } elseif ($status === 'up' && $oldStatus === 'down') {
-            $changes[] = "🟢 *{$country}* is back UP";
-            $recovered = true;
+        if ($status === 'down') {
+            $down[] = $country;
         }
     }
+    sort($down);
 
-    if ($recovered) {
-        foreach ($current as $country => $status) {
-            if ($status === 'down' && ($previous[$country] ?? null) === 'down') {
-                $changes[] = "🔴 *{$country}* is still DOWN";
-            }
-        }
-    }
-
-    if ($changes) {
+    if ($down) {
+        $lines = array_map(
+            static fn (string $country): string => "🔴 *{$country}*",
+            $down
+        );
         $message = "*VIES availability update*\n"
-            . implode("\n", $changes)
+            . implode("\n", $lines)
             . "\n<https://isviesdown.eu/|View status>";
 
         // Save state only after Slack accepts the alert, so a failed send retries.
