@@ -1,0 +1,33 @@
+# Public repos: GitHub disables all scheduled workflows after 60 days without
+# commits. A periodic commit on the default branch resets the clock.
+# Private repos are not subject to this rule; this workflow is harmless there.
+name: Keepalive
+
+on:
+  schedule:
+    - cron: '0 7 1,15 * *'
+      timezone: Europe/Paris
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Touch keepalive timestamp if stale
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p .github
+          date -u +%Y-%m-%dT%H:%M:%SZ > .github/keepalive.timestamp
+          git add .github/keepalive.timestamp
+          if git diff --staged --quiet; then
+            echo "No change."
+            exit 0
+          fi
+          git commit -m "chore: keepalive for scheduled workflows"
+          git push
